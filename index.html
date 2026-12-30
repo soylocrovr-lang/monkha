@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Monkha</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#000;color:#cfe8d8;font-family:Verdana,sans-serif;touch-action:none}
+canvas{display:block}
+#menu{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:#06100c;text-align:center;padding:16px}
+h1{margin:0;font:56px Impact,sans-serif;color:#ff4a3d}
+p{margin:0;max-width:34em}
+button{font-size:20px;padding:12px 28px;border:0;border-radius:6px;background:#3dff8b;color:#04130a}
+</style>
+</head>
+<body>
+<div id="menu">
+<h1>MONKHA</h1>
+<p>Encontrá la puerta verde antes de que te atrape el mono.</p>
+<p>Caminá con el joystick o mirando un poco hacia abajo.</p>
+<button id="jugar">Jugar</button>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const T=THREE, R=new T.WebGLRenderer({antialias:true});
+R.setPixelRatio(Math.min(devicePixelRatio,1.5));
+document.body.appendChild(R.domElement);
+const scene=new T.Scene();
+scene.background=new T.Color(0x020806);
+scene.fog=new T.Fog(0x020806,3,18);
+scene.add(new T.AmbientLight(0x557766,.45));
+
+const mat=c=>new T.MeshLambertMaterial({color:c});
+function caja(w,h,d,c,x,y,z,padre=scene){
+  const m=new T.Mesh(new T.BoxGeometry(w,h,d),typeof c=="number"?mat(c):c);
+  m.position.set(x,y,z); padre.add(m); return m;
+}
+// Laboratorio
+caja(30,.2,30,0x26332e,0,-.1,0);
+const grid=new T.GridHelper(30,30,0x3a5a4a,0x3a5a4a); grid.position.y=.01; scene.add(grid);
+const paredes=[];
+function pared(x,z,w,d){caja(w,3,d,0x3d5248,x,1.5,z);paredes.push({x,z,w:w/2,d:d/2});}
+pared(0,-15,30,1); pared(0,15,30,1); pared(-15,0,1,30); pared(15,0,1,30);
+pared(-7,6,10,1); pared(6,3,1,9); pared(-3,-3,9,1); pared(9,-7,8,1); pared(-9,-8,1,7);
+caja(2,2.6,.2,new T.MeshBasicMaterial({color:0x3dff8b}),11,1.3,-14.4);
+const meta=new T.Vector3(11,0,-14);
+
+// Jugador
+const cuerpo=new T.Group(), cabeza=new T.Group();
+scene.add(cuerpo,cabeza);
+const luz=new T.PointLight(0xfff1d0,1,12); cabeza.add(luz);
+const camI=new T.PerspectiveCamera(80,1,.05,50), camD=camI.clone();
+camI.position.x=-.032; camD.position.x=.032; cabeza.add(camI,camD);
+
+// Brazos de gorila
+function brazo(lado){
+  const g=new T.Group(); g.position.set(lado*.38,1.15,-.1); cuerpo.add(g);
+  caja(.14,.14,.7,0x6b4a2f,0,-.2,-.3,g).rotation.x=-.55;
+  caja(.24,.18,.26,0x2b1c12,0,-.42,-.65,g);
+  return g;
+}
+const brazos=[brazo(-1),brazo(1)];
+
+// Mono
+const mono=new T.Group(); scene.add(mono);
+const pelo=0x1a1210;
+caja(1,1.1,.7,pelo,0,1,0,mono);
+caja(.7,.65,.6,pelo,0,1.85,.15,mono);
+const rojo=new T.MeshBasicMaterial({color:0xff2a1a,fog:false});
+caja(.12,.08,.05,rojo,-.16,1.95,.47,mono); caja(.12,.08,.05,rojo,.16,1.95,.47,mono);
+const bm=[caja(.28,1.3,.28,pelo,-.68,.8,.1,mono),caja(.28,1.3,.28,pelo,.68,.8,.1,mono)];
+
+// Cartel dentro del visor
+const lienzo=document.createElement("canvas"); lienzo.width=512; lienzo.height=128;
+const tex=new T.CanvasTexture(lienzo);
+const cartel=new T.Sprite(new T.SpriteMaterial({map:tex,depthTest:false,fog:false}));
+cartel.scale.set(1.2,.3,1); cartel.position.set(0,.1,-1.5); cabeza.add(cartel);
+function decir(t){
+  const c=lienzo.getContext("2d"); c.clearRect(0,0,512,128);
+  c.font="bold 48px Verdana"; c.textAlign="center"; c.fillStyle="#fff";
+  c.fillText(t,256,80); tex.needsUpdate=true; cartel.visible=!!t;
+}
+
+let espera,fin,paso=0;
+function reiniciar(){
+  cuerpo.position.set(-10,0,12); mono.position.set(11,0,11);
+  espera=5; fin=0; decir("¡Buscá la salida!");
+}
+function mover(p,dx,dz,r){
+  const choca=(x,z)=>paredes.some(w=>Math.abs(x-w.x)<w.w+r&&Math.abs(z-w.z)<w.d+r);
+  if(!choca(p.x+dx,p.z))p.x+=dx;
+  if(!choca(p.x,p.z+dz))p.z+=dz;
+}
+
+// Giro de la cabeza
+let ori=null;
+const eu=new T.Euler(), q1=new T.Quaternion(-Math.SQRT1_2,0,0,Math.SQRT1_2),
+      q2=new T.Quaternion(), ejeZ=new T.Vector3(0,0,1), rad=Math.PI/180;
+function mirar(e){if(e.alpha!==null)ori=e;}
+let mx=0,my=0; const teclas={};
+onkeydown=e=>teclas[e.key.toLowerCase()]=1;
+onkeyup=e=>teclas[e.key.toLowerCase()]=0;
+onpointermove=e=>{if(e.buttons&&!ori){mx-=e.movementX*.005;my=Math.max(-1.2,Math.min(1.2,my-e.movementY*.005));}};
+
+function ajustar(){R.setSize(innerWidth,innerHeight);camI.aspect=camD.aspect=innerWidth/2/innerHeight;camI.updateProjectionMatrix();camD.updateProjectionMatrix();}
+onresize=ajustar; ajustar();
+
+const reloj=new T.Clock(), dir=new T.Vector3();
+function bucle(){
+  const dt=Math.min(reloj.getDelta(),.05);
+  if(ori){
+    eu.set(ori.beta*rad,ori.alpha*rad,-ori.gamma*rad,"YXZ");
+    const giro=(screen.orientation?screen.orientation.angle:window.orientation||0)*rad;
+    cabeza.quaternion.setFromEuler(eu).multiply(q1).multiply(q2.setFromAxisAngle(ejeZ,-giro));
+  }else cabeza.rotation.set(my,mx,0,"YXZ");
+
+  cabeza.getWorldDirection(dir).negate(); // hacia dónde mirás
+  const yaw=Math.atan2(-dir.x,-dir.z);
+  let pad;
+  try{pad=[...(navigator.getGamepads?navigator.getGamepads():[])].find(p=>p);}catch(e){}
+  const eje=i=>pad&&Math.abs(pad.axes[i])>.2?pad.axes[i]:0;
+  let lado=eje(0)+(teclas.d||0)-(teclas.a||0);
+  let avance=-eje(1)+(teclas.w||0)-(teclas.s||0);
+  if(!avance&&!lado&&ori&&dir.y<-.3&&dir.y>-.85)avance=1;
+
+  if(fin){fin-=dt;if(fin<=0)reiniciar();}
+  else{
+    const s=Math.sin(yaw),c=Math.cos(yaw),n=Math.max(1,Math.hypot(lado,avance)),v=2.6*dt/n;
+    mover(cuerpo.position,(-s*avance+c*lado)*v,(-c*avance-s*lado)*v,.4);
+    if(avance||lado)paso+=dt*8;
+    if(espera>0){espera-=dt;if(espera<=0)decir("");}
+    else{
+      const dx=cuerpo.position.x-mono.position.x,dz=cuerpo.position.z-mono.position.z,d=Math.hypot(dx,dz);
+      mover(mono.position,dx/d*1.7*dt,dz/d*1.7*dt,.5);
+      mono.rotation.y=Math.atan2(dx,dz);
+      bm.forEach((b,i)=>b.rotation.x=Math.sin(performance.now()/130+i*Math.PI)*.7);
+      if(d<1){fin=3;decir("¡Te atrapó!");if(navigator.vibrate)navigator.vibrate(400);}
+    }
+    if(!fin&&cuerpo.position.distanceTo(meta)<1.5){fin=4;decir("¡Escapaste!");}
+  }
+  cuerpo.rotation.y=yaw;
+  brazos.forEach((b,i)=>b.rotation.x=Math.sin(paso+i*Math.PI)*.5);
+  cabeza.position.set(cuerpo.position.x,1.5+Math.abs(Math.sin(paso))*.05,cuerpo.position.z);
+
+  const w=innerWidth/2,h=innerHeight;
+  R.setScissorTest(true);
+  [camI,camD].forEach((cam,i)=>{R.setViewport(i*w,0,w,h);R.setScissor(i*w,0,w,h);R.render(scene,cam);});
+}
+
+jugar.onclick=async()=>{
+  try{
+    if(window.DeviceOrientationEvent&&DeviceOrientationEvent.requestPermission)await DeviceOrientationEvent.requestPermission();
+  }catch(e){}
+  addEventListener("deviceorientation",mirar);
+  try{await document.documentElement.requestFullscreen();await screen.orientation.lock("landscape");}catch(e){}
+  try{await navigator.wakeLock.request("screen");}catch(e){}
+  menu.style.display="none";
+  ajustar(); reiniciar(); reloj.getDelta();
+  R.setAnimationLoop(bucle);
+};
+</script>
+</body>
+</html>
